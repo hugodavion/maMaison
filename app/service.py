@@ -87,20 +87,23 @@ def version_newer(latest: str, current: str) -> bool:
 
 def latest_release() -> dict:
     req = urllib.request.Request(
-        "https://api.github.com/repos/hugodavion/maMaison/releases/latest",
-        headers={"User-Agent": "maMaisonConnectee/1.0", "Accept": "application/vnd.github+json"},
+        RELEASE,
+        headers={"User-Agent": "maMaisonConnectee/1.0", "Accept": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=12) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except (OSError, json.JSONDecodeError, TimeoutError):
+        if not isinstance(data, dict):
+            raise ValueError("release")
+        raw = str(data.get("version") or "")
+        tag = raw[1:] if raw.startswith("v") else raw
+    except Exception:
         return {"version": VERSION, "latest": VERSION, "newer": False, "url": RELEASE, "download": DOWNLOAD}
-    tag = str(data.get("tag_name") or "").lstrip("v")
     return {
         "version": VERSION,
         "latest": tag or VERSION,
         "newer": version_newer(tag, VERSION),
-        "url": str(data.get("html_url") or RELEASE),
+        "url": str(data.get("url") or RELEASE),
         "download": DOWNLOAD,
     }
 
