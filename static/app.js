@@ -28,7 +28,7 @@ const PROTOCOLS = [
   ["tcp", "Autre branchement"],
 ];
 
-const RELEASE = "https://github.com/dariohd/maMaison/releases/latest/download/maMaisonConnectee.exe";
+const RELEASE = "https://github.com/quy-lin/maMaison/releases/latest/download/maMaisonConnectee.exe";
 
 const state = {
   view: "dashboard",
