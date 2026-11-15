@@ -87,7 +87,7 @@ def version_newer(latest: str, current: str) -> bool:
 
 def latest_release() -> dict:
     req = urllib.request.Request(
-        "https://api.github.com/repos/quy-lin/maMaison/releases/latest",
+        "https://api.github.com/repos/hugodavion/maMaison/releases/latest",
         headers={"User-Agent": "maMaisonConnectee/1.0", "Accept": "application/vnd.github+json"},
     )
     try:
