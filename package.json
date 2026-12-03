@@ -2,6 +2,9 @@
   "name": "mamaison",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test tests/auth.test.mjs tests/session.test.mjs && node tests/test_phone.js"
+  },
   "dependencies": {
     "@vercel/blob": "^2.0.0",
     "qrcode": "^1.5.4"
