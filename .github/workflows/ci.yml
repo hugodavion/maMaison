@@ -25,4 +25,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install fastapi uvicorn python-multipart segno pillow paho-mqtt pytest httpx
-      - run: pytest tests/test_maison.py
+      - run: python -m pytest tests/test_maison.py
