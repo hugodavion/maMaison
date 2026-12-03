@@ -30,7 +30,7 @@ Sous Windows, `lancer.bat` lance l'application directement ; sous Linux/macOS, `
 npm test
 
 # Tests du backend Python (FastAPI, base locale, scanner, relais)
-pytest tests/test_maison.py
+python -m pytest tests/test_maison.py
 ```
 
 ## Packaging Windows
