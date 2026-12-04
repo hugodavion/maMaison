@@ -1,5 +1,7 @@
 # maMaisonConnectee
 
+[![CI](https://github.com/hugodavion/maMaison/actions/workflows/ci.yml/badge.svg)](https://github.com/hugodavion/maMaison/actions/workflows/ci.yml)
+
 Console locale et relais distant pour suivre et commander les appareils de la maison (réseau local + accès téléphone via Vercel).
 
 | | |
