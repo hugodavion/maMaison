@@ -28,7 +28,7 @@ const PROTOCOLS = [
   ["tcp", "Autre branchement"],
 ];
 
-const RELEASE = "https://mamaisonconnectee.vercel.app/maMaisonConnectee.exe";
+const RELEASE = "https://github.com/hugodavion/maMaison/releases/latest/download/maMaisonConnectee.exe";
 
 const state = {
   view: "dashboard",

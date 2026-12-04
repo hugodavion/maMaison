@@ -30,6 +30,13 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/maMaisonConnectee.exe",
+      "destination": "https://github.com/hugodavion/maMaison/releases/latest/download/maMaisonConnectee.exe",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     { "source": "/assets/(.*)", "destination": "/$1" }
   ],
