@@ -39,3 +39,7 @@ python -m pytest tests/test_maison.py
 
 L'exécutable Windows est généré via PyInstaller (`maison.spec`) et signé optionnellement avec `sign.ps1`.
 Les versions publiées sont disponibles dans les [GitHub Releases](https://github.com/hugodavion/maMaison/releases).
+
+## Licence
+
+[GNU GPL-3.0](LICENSE) — © 2026 Hugo Davion.

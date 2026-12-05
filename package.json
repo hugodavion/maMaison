@@ -1,6 +1,7 @@
 {
   "name": "mamaison",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "test": "node --test tests/auth.test.mjs tests/session.test.mjs && node tests/test_phone.js"
