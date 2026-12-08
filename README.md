@@ -8,7 +8,7 @@ Console locale et relais distant pour suivre et commander les appareils de la ma
 |---|---|
 | **Interface distante** | https://mamaisonconnectee.vercel.app |
 | **Dépôt GitHub** | [github.com/hugodavion/maMaison](https://github.com/hugodavion/maMaison) |
-| **Version courante** | `1.5.1` |
+| **Version courante** | `1.6.0` |
 
 ## Architecture
 
