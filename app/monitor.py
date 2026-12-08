@@ -186,6 +186,13 @@ def check_all() -> int:
                     arp.update(scanner.arp_table(network))
             _mark_impostors(devices, arp)
         _run_due_schedules()
+        from app import automations, events
+
+        try:
+            automations.evaluate(previous, db.list_devices())
+        except Exception:
+            log.exception("automatisations")
+        events.publish("refresh", {"reason": "monitor"})
         return len(devices)
     finally:
         _lock.release()

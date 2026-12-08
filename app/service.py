@@ -113,6 +113,7 @@ class Tray:
         self.window = window
         self.icon = None
         self.ready = False
+        self.update_info: dict | None = None
 
     def show(self) -> None:
         try:
@@ -126,6 +127,32 @@ class Tray:
             self.window.hide()
         except Exception:
             pass
+
+    def open_update(self) -> None:
+        """Open the latest release download URL in the user's browser."""
+        import webbrowser
+
+        url = (self.update_info or {}).get("download") or DOWNLOAD
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    def _check_update(self) -> None:
+        """Check GitHub releases in background and notify via Windows tray if newer."""
+        info = latest_release()
+        if not info.get("newer"):
+            return
+        self.update_info = info
+        if self.icon is not None:
+            try:
+                self.icon.update_menu()
+                self.icon.notify(
+                    f"Version {info['latest']} disponible. Clique dans le menu pour la télécharger.",
+                    APP_NAME,
+                )
+            except Exception:
+                pass
 
     def quit(self) -> None:
         if self.icon is not None:
@@ -159,8 +186,14 @@ class Tray:
             image = Image.new("RGBA", (32, 32), (29, 79, 134, 255))
         menu = pystray.Menu(
             pystray.MenuItem("Ouvrir", lambda: self.show(), default=True),
+            pystray.MenuItem(
+                lambda _item: f"Mise à jour ({(self.update_info or {}).get('latest', '')})",
+                lambda: self.open_update(),
+                visible=lambda _item: bool(self.update_info and self.update_info.get("newer")),
+            ),
             pystray.MenuItem("Quitter", lambda: self.quit()),
         )
         self.icon = pystray.Icon(APP_NAME, image, APP_NAME, menu)
         self.ready = True
         threading.Thread(target=self.icon.run, daemon=True).start()
+        threading.Timer(8.0, self._check_update).start()

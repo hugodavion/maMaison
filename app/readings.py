@@ -38,6 +38,26 @@ def parse_reading(kind: str, text: str) -> str:
     return raw[:40]
 
 
+def extract_numeric(kind: str, value: str) -> float | None:
+    """Extract a numeric value from a formatted reading for history charts and thresholds."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    if kind == "on":
+        low = raw.lower()
+        if low == "marche":
+            return 1.0
+        if low == "arrêt" or low == "arret":
+            return 0.0
+    match = re.search(r"-?\d+(?:[.,]\d+)?", raw)
+    if not match:
+        return None
+    try:
+        return float(match.group(0).replace(",", "."))
+    except ValueError:
+        return None
+
+
 def refresh_device(device: dict) -> str:
     path = device.get("reading_path") or ""
     kind = device.get("reading_kind") or ""
@@ -52,5 +72,5 @@ def refresh_device(device: dict) -> str:
         text = text.split(".", 1)[1].strip()
     value = parse_reading(kind, text)
     if value:
-        db.save_reading(device["id"], value)
+        db.save_reading(device["id"], value, extract_numeric(kind, value))
     return value

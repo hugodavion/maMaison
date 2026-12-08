@@ -137,6 +137,32 @@ CREATE TABLE IF NOT EXISTS alerts (
     created_at TEXT NOT NULL,
     read_at TEXT
 );
+CREATE TABLE IF NOT EXISTS reading_history (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    value TEXT NOT NULL,
+    numeric_value REAL,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reading_history_device_time
+    ON reading_history(device_id, recorded_at);
+CREATE TABLE IF NOT EXISTS automations (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    trigger_kind TEXT NOT NULL,
+    threshold REAL,
+    start_hhmm TEXT NOT NULL DEFAULT '',
+    end_hhmm TEXT NOT NULL DEFAULT '',
+    cooldown_s INTEGER NOT NULL DEFAULT 300,
+    target_kind TEXT NOT NULL,
+    scene_id INTEGER REFERENCES scenes(id) ON DELETE CASCADE,
+    target_device_id INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+    target_action_id INTEGER,
+    alert_message TEXT NOT NULL DEFAULT '',
+    last_triggered TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_devices_hostname
     ON devices(hostname) WHERE hostname IS NOT NULL AND hostname != '';
 """
@@ -1016,11 +1042,58 @@ def retarget_by_hostname(hosts: dict[str, str]) -> list[dict]:
     return moved
 
 
-def save_reading(device_id: int, value: str) -> None:
+def save_reading(device_id: int, value: str, numeric_value: float | None = None) -> None:
+    """Persist the latest reading on the device and append a point to reading_history."""
+    stamp = now()
+    cutoff = (datetime.now().replace(microsecond=0) - __import__("datetime").timedelta(days=7)).isoformat()
     with session() as conn:
         conn.execute(
             "UPDATE devices SET reading = ?, updated_at = ? WHERE id = ?",
-            (value[:80], now(), device_id),
+            (value[:80], stamp, device_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO reading_history (device_id, value, numeric_value, recorded_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (device_id, value[:80], numeric_value, stamp),
+        )
+        conn.execute(
+            "DELETE FROM reading_history WHERE device_id = ? AND recorded_at < ?",
+            (device_id, cutoff),
+        )
+
+
+def list_reading_history(device_id: int, hours: int = 24) -> list[dict]:
+    """Return chronological reading history points for a device over the requested window."""
+    span = max(1, min(int(hours or 24), 168))
+    since = (datetime.now().replace(microsecond=0) - __import__("datetime").timedelta(hours=span)).isoformat()
+    with session() as conn:
+        rows = conn.execute(
+            """
+            SELECT value, numeric_value, recorded_at
+            FROM reading_history
+            WHERE device_id = ? AND recorded_at >= ?
+            ORDER BY id ASC
+            LIMIT 400
+            """,
+            (device_id, since),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def set_device_reading_defaults(device_id: int, reading_kind: str, reading_path: str) -> None:
+    """Fill reading_kind and reading_path on a device only when currently unset."""
+    with session() as conn:
+        row = conn.execute(
+            "SELECT reading_kind, reading_path FROM devices WHERE id = ?",
+            (device_id,),
+        ).fetchone()
+        if not row or (row["reading_kind"] or "").strip() or (row["reading_path"] or "").strip():
+            return
+        conn.execute(
+            "UPDATE devices SET reading_kind = ?, reading_path = ?, updated_at = ? WHERE id = ?",
+            (reading_kind, reading_path, now(), device_id),
         )
 
 
@@ -1227,4 +1300,79 @@ def due_schedules(stamp: str, weekday: str) -> list[dict]:
             continue
         due.append(item)
     return due
+
+
+def list_automations() -> list[dict]:
+    """List all conditional automations enriched with device, scene, and action names."""
+    with session() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                a.id, a.name, a.enabled, a.device_id, a.trigger_kind, a.threshold,
+                a.start_hhmm, a.end_hhmm, a.cooldown_s, a.target_kind,
+                a.scene_id, a.target_device_id, a.target_action_id,
+                a.alert_message, a.last_triggered,
+                d.name AS device_name,
+                s.name AS scene_name,
+                td.name AS target_device_name,
+                act.label AS target_action_label
+            FROM automations a
+            JOIN devices d ON d.id = a.device_id
+            LEFT JOIN scenes s ON s.id = a.scene_id
+            LEFT JOIN devices td ON td.id = a.target_device_id
+            LEFT JOIN device_actions act ON act.id = a.target_action_id
+            ORDER BY a.id DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def insert_automation(fields: dict) -> dict:
+    """Create a new conditional automation rule and return its enriched record."""
+    with session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO automations (
+                name, enabled, device_id, trigger_kind, threshold,
+                start_hhmm, end_hhmm, cooldown_s, target_kind,
+                scene_id, target_device_id, target_action_id, alert_message
+            ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                fields["name"],
+                int(fields["device_id"]),
+                fields["trigger_kind"],
+                fields.get("threshold"),
+                fields.get("start_hhmm") or "",
+                fields.get("end_hhmm") or "",
+                int(fields.get("cooldown_s") or 300),
+                fields["target_kind"],
+                fields.get("scene_id"),
+                fields.get("target_device_id"),
+                fields.get("target_action_id"),
+                fields.get("alert_message") or "",
+            ),
+        )
+        auto_id = int(cur.lastrowid)
+    return next(item for item in list_automations() if item["id"] == auto_id)
+
+
+def set_automation(auto_id: int, enabled: bool) -> None:
+    """Enable or disable a conditional automation rule."""
+    with session() as conn:
+        conn.execute("UPDATE automations SET enabled = ? WHERE id = ?", (1 if enabled else 0, auto_id))
+
+
+def mark_automation_triggered(auto_id: int, stamp: str) -> None:
+    """Record the last trigger timestamp for cooldown enforcement."""
+    with session() as conn:
+        conn.execute("UPDATE automations SET last_triggered = ? WHERE id = ?", (stamp, auto_id))
+
+
+def delete_automation(auto_id: int) -> bool:
+    """Delete a conditional automation rule by id."""
+    with session() as conn:
+        cur = conn.execute("DELETE FROM automations WHERE id = ?", (auto_id,))
+        return cur.rowcount > 0
+
 

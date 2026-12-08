@@ -367,6 +367,52 @@ def index():
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(
+        STATIC / "manifest.webmanifest",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(
+        STATIC / "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
+@app.get("/api/events")
+async def event_stream():
+    """Stream real-time refresh events to local browser clients via Server-Sent Events."""
+    import asyncio
+    from app import events
+
+    loop = asyncio.get_running_loop()
+    queue = events.subscribe(loop)
+
+    async def gen():
+        try:
+            yield "event: connected\ndata: {}\n\n"
+            while True:
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=20.0)
+                    yield frame
+                except asyncio.TimeoutError:
+                    yield "event: ping\ndata: {}\n\n"
+        finally:
+            events.unsubscribe(queue)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.get("/api/network")
 def network():
     return scanner.network_facts()
@@ -704,6 +750,9 @@ def apply_preset(device_id: int, body: PresetBody):
         raise HTTPException(status_code=400, detail="Modèle inconnu.")
     for item in preset:
         db.insert_action(device_id, commands.clean_action(item))
+    reading_default = commands.PRESET_READINGS.get(body.preset)
+    if reading_default:
+        db.set_device_reading_defaults(device_id, reading_default[0], reading_default[1])
     return db.list_actions(device_id, secrets=True)
 
 
@@ -747,6 +796,9 @@ def run_action(device_id: int, action_id: int, body: RunBody | None = None):
     payload = {**action, "value": payload_body.value}
     result = commands.run_http(device, payload)
     db.log_command(device_id, action_id, action["label"], result, "maison")
+    from app import events
+
+    events.publish("refresh", {"reason": "action", "device_id": device_id})
     return result
 
 
@@ -876,6 +928,13 @@ def device_commands(device_id: int):
     return db.list_command_log(device_id)
 
 
+@app.get("/api/devices/{device_id}/readings")
+def device_readings(device_id: int, hours: int = 24):
+    """Return reading history points for sparkline charts (default 24h, max 168h)."""
+    _device_or_404(device_id)
+    return db.list_reading_history(device_id, hours=hours)
+
+
 @app.post("/api/devices/{device_id}/trust-cert")
 def trust_device_cert(device_id: int):
     device = _device_or_404(device_id)
@@ -977,9 +1036,11 @@ class SceneRunBody(BaseModel):
 
 @app.post("/api/scenes/{scene_id}/run")
 def scenes_run(scene_id: int, body: SceneRunBody | None = None):
-    from app import scenes as scene_run
+    from app import events, scenes as scene_run
 
-    return scene_run.run_scene(scene_id, otp=(body.otp if body else "") or "")
+    result = scene_run.run_scene(scene_id, otp=(body.otp if body else "") or "")
+    events.publish("refresh", {"reason": "scene", "scene_id": scene_id})
+    return result
 
 
 @app.delete("/api/scenes/{scene_id}")
@@ -1020,6 +1081,85 @@ def schedules_toggle(schedule_id: int, body: dict):
 def schedules_delete(schedule_id: int):
     if not db.delete_schedule(schedule_id):
         raise HTTPException(status_code=404, detail="Horaire introuvable.")
+    return {"ok": True}
+
+
+class AutomationBody(BaseModel):
+    name: str
+    device_id: int
+    trigger_kind: str
+    threshold: float | None = None
+    start_hhmm: str = ""
+    end_hhmm: str = ""
+    cooldown_s: int = 300
+    target_kind: str
+    scene_id: int | None = None
+    target_device_id: int | None = None
+    target_action_id: int | None = None
+    alert_message: str = ""
+
+
+@app.get("/api/automations")
+def automations_list():
+    """List all conditional automations."""
+    return db.list_automations()
+
+
+@app.post("/api/automations")
+def automations_create(body: AutomationBody):
+    """Validate and create a new conditional automation rule."""
+    from app import automations as auto_mod
+
+    name = clean_label(body.name, "l'automatisation", limit=60)
+    _device_or_404(body.device_id)
+    if body.trigger_kind not in auto_mod.TRIGGER_KINDS:
+        raise HTTPException(status_code=400, detail="Déclencheur inconnu.")
+    if body.trigger_kind in {"reading_gt", "reading_lt"} and body.threshold is None:
+        raise HTTPException(status_code=400, detail="Indique un seuil numérique.")
+    for hhmm in (body.start_hhmm, body.end_hhmm):
+        if hhmm and not re.fullmatch(r"\d{2}:\d{2}", hhmm):
+            raise HTTPException(status_code=400, detail="Indique l'heure au format HH:MM.")
+    if body.target_kind not in auto_mod.TARGET_KINDS:
+        raise HTTPException(status_code=400, detail="Action cible inconnue.")
+    if body.target_kind == "scene" and not body.scene_id:
+        raise HTTPException(status_code=400, detail="Choisis une scène à lancer.")
+    if body.target_kind == "action":
+        if not body.target_device_id or not body.target_action_id:
+            raise HTTPException(status_code=400, detail="Choisis un appareil et un bouton.")
+        _device_or_404(body.target_device_id)
+        if db.get_action(body.target_device_id, body.target_action_id) is None:
+            raise HTTPException(status_code=404, detail="Commande introuvable.")
+    cooldown = max(30, min(int(body.cooldown_s or 300), 86400))
+    return db.insert_automation(
+        {
+            "name": name,
+            "device_id": body.device_id,
+            "trigger_kind": body.trigger_kind,
+            "threshold": body.threshold,
+            "start_hhmm": body.start_hhmm or "",
+            "end_hhmm": body.end_hhmm or "",
+            "cooldown_s": cooldown,
+            "target_kind": body.target_kind,
+            "scene_id": body.scene_id if body.target_kind == "scene" else None,
+            "target_device_id": body.target_device_id if body.target_kind == "action" else None,
+            "target_action_id": body.target_action_id if body.target_kind == "action" else None,
+            "alert_message": (body.alert_message or "").strip()[:180],
+        }
+    )
+
+
+@app.post("/api/automations/{automation_id}")
+def automations_toggle(automation_id: int, body: dict):
+    """Enable or disable a conditional automation."""
+    db.set_automation(automation_id, bool(body.get("enabled", True)))
+    return {"ok": True}
+
+
+@app.delete("/api/automations/{automation_id}")
+def automations_delete(automation_id: int):
+    """Delete a conditional automation."""
+    if not db.delete_automation(automation_id):
+        raise HTTPException(status_code=404, detail="Automatisation introuvable.")
     return {"ok": True}
 
 

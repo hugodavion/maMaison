@@ -9,8 +9,28 @@ import urllib.request
 
 from app import probe
 
-def _http(label: str, path: str, method: str = "GET", body: str = "") -> dict:
-    return {"label": label, "kind": "http", "method": method, "path": path, "body": body}
+def _http(
+    label: str,
+    path: str,
+    method: str = "GET",
+    body: str = "",
+    value_kind: str = "",
+    value_min: float | None = None,
+    value_max: float | None = None,
+    value_step: float | None = None,
+) -> dict:
+    """Build a preset HTTP action definition."""
+    return {
+        "label": label,
+        "kind": "http",
+        "method": method,
+        "path": path,
+        "body": body,
+        "value_kind": value_kind,
+        "value_min": value_min,
+        "value_max": value_max,
+        "value_step": value_step,
+    }
 
 
 def _flux(label: str, method: str, path: str) -> dict:
@@ -63,7 +83,99 @@ CATALOG = [
             ("lecture", "Lecture simple", [_http("Lire", "/status")]),
         ],
     ),
+    (
+        "Marques courantes (local)",
+        [
+            (
+                "shelly_gen1_switch",
+                "Shelly Gen1 (Prise / Relais)",
+                [
+                    _http("Marche", "/relay/0?turn=on"),
+                    _http("Arrêt", "/relay/0?turn=off"),
+                    _http("Basculer", "/relay/0?turn=toggle"),
+                    _http("État", "/relay/0"),
+                ],
+            ),
+            (
+                "shelly_gen1_roller",
+                "Shelly Gen1 (Volet)",
+                [
+                    _http("Monter", "/roller/0?go=open"),
+                    _http("Stop", "/roller/0?go=stop"),
+                    _http("Descendre", "/roller/0?go=close"),
+                    _http("Position", "/roller/0?go=to_pos&roller_pos={value}", value_kind="level", value_min=0, value_max=100, value_step=5),
+                ],
+            ),
+            (
+                "shelly_plus_switch",
+                "Shelly Plus / Gen2 (Prise / Relais)",
+                [
+                    _http("Marche", "/rpc/Switch.Set?id=0&on=true"),
+                    _http("Arrêt", "/rpc/Switch.Set?id=0&on=false"),
+                    _http("Basculer", "/rpc/Switch.Toggle?id=0"),
+                    _http("État", "/rpc/Switch.GetStatus?id=0"),
+                ],
+            ),
+            (
+                "shelly_plus_cover",
+                "Shelly Plus / Gen2 (Volet)",
+                [
+                    _http("Monter", "/rpc/Cover.Open?id=0"),
+                    _http("Stop", "/rpc/Cover.Stop?id=0"),
+                    _http("Descendre", "/rpc/Cover.Close?id=0"),
+                    _http("Position", "/rpc/Cover.GoToPosition?id=0&pos={value}", value_kind="level", value_min=0, value_max=100, value_step=5),
+                ],
+            ),
+            (
+                "tasmota_switch",
+                "Tasmota (Prise / Relais)",
+                [
+                    _http("Marche", "/cm?cmnd=Power%20On"),
+                    _http("Arrêt", "/cm?cmnd=Power%20Off"),
+                    _http("Basculer", "/cm?cmnd=Power%20Toggle"),
+                    _http("État", "/cm?cmnd=Status%208"),
+                ],
+            ),
+            (
+                "wled_light",
+                "WLED (Ruban LED)",
+                [
+                    _http("Marche", "/json/state", "POST", '{"on":true}'),
+                    _http("Arrêt", "/json/state", "POST", '{"on":false}'),
+                    _http("Luminosité", "/json/state", "POST", '{"on":true,"bri":{value}}', value_kind="level", value_min=0, value_max=255, value_step=5),
+                ],
+            ),
+            (
+                "esphome_switch",
+                "ESPHome (Relais Web)",
+                [
+                    _http("Marche", "/switch/relay/turn_on", "POST"),
+                    _http("Arrêt", "/switch/relay/turn_off", "POST"),
+                    _http("Basculer", "/switch/relay/toggle", "POST"),
+                ],
+            ),
+            (
+                "hue_bridge_light",
+                "Philips Hue (Pont local)",
+                [
+                    _http("Marche", "/api/CLE_HUE/lights/1/state", "PUT", '{"on":true}'),
+                    _http("Arrêt", "/api/CLE_HUE/lights/1/state", "PUT", '{"on":false}'),
+                    _http("Luminosité", "/api/CLE_HUE/lights/1/state", "PUT", '{"on":true,"bri":{value}}', value_kind="level", value_min=1, value_max=254, value_step=5),
+                ],
+            ),
+        ],
+    ),
 ]
+
+# Optional default reading endpoint applied when a brand preset is selected on an unconfigured device.
+PRESET_READINGS = {
+    "shelly_gen1_switch": ("on", "/relay/0"),
+    "shelly_gen1_roller": ("position", "/roller/0"),
+    "shelly_plus_switch": ("on", "/rpc/Switch.GetStatus?id=0"),
+    "shelly_plus_cover": ("position", "/rpc/Cover.GetStatus?id=0"),
+    "tasmota_switch": ("on", "/cm?cmnd=Power"),
+    "wled_light": ("on", "/json/state"),
+}
 
 PRESETS = {
     key: commands
