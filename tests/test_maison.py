@@ -599,3 +599,110 @@ def test_snapshot_hides_lan_and_cert_trust():
     assert remembered["ok"] is True
     assert "image" not in remembered
     db.delete_device(device_id)
+
+
+def test_brand_presets_and_reading_history():
+    from app import commands, readings
+
+    assert readings.extract_numeric("temperature", "21.5 °C") == 21.5
+    assert readings.extract_numeric("position", "60 %") == 60.0
+    assert readings.extract_numeric("on", "Marche") == 1.0
+    assert readings.extract_numeric("on", "Arrêt") == 0.0
+
+    db.init_db()
+    type_id = next(item["id"] for item in db.list_types() if item["name"] == "Prise")
+    with TestClient(app) as client:
+        created = client.post("/api/devices", json={
+            "name": "Prise Shelly",
+            "type_id": type_id,
+            "ip": "192.168.52.10",
+            "mac": "AA:BB:CC:DD:EE:91",
+            "protocol": "http",
+        })
+        assert created.status_code == 200, created.text
+        device_id = created.json()["device"]["id"]
+        try:
+            preset = client.post(f"/api/devices/{device_id}/actions/preset", json={"preset": "shelly_plus_switch"})
+            assert preset.status_code == 200, preset.text
+            assert any("/rpc/Switch.Set?id=0&on=true" in a["path"] for a in preset.json())
+            updated = db.get_device(device_id)
+            assert updated["reading_kind"] == "on"
+            assert updated["reading_path"] == "/rpc/Switch.GetStatus?id=0"
+
+            db.save_reading(device_id, "20.5 °C", 20.5)
+            db.save_reading(device_id, "22.0 °C", 22.0)
+            hist = client.get(f"/api/devices/{device_id}/readings?hours=24")
+            assert hist.status_code == 200, hist.text
+            points = hist.json()
+            assert len(points) >= 2
+            assert points[-1]["numeric_value"] == 22.0
+            for key in ("shelly_gen1_switch", "shelly_plus_cover", "tasmota_switch", "wled_light", "esphome_switch", "hue_bridge_light"):
+                assert key in commands.PRESETS
+        finally:
+            client.delete(f"/api/devices/{device_id}")
+
+
+def test_conditional_automations_and_pwa_assets():
+    from datetime import datetime, timedelta
+    from app import automations, events
+
+    assert automations.in_time_window("22:30", "20:00", "07:00") is True
+    assert automations.in_time_window("03:15", "20:00", "07:00") is True
+    assert automations.in_time_window("12:00", "20:00", "07:00") is False
+    assert automations.in_time_window("12:00", "08:00", "18:00") is True
+
+    db.init_db()
+    type_id = next(item["id"] for item in db.list_types() if item["name"] == "Capteur")
+    with TestClient(app) as client:
+        manifest = client.get("/manifest.webmanifest")
+        assert manifest.status_code == 200
+        assert "maMaisonConnectee" in manifest.text
+        sw = client.get("/sw.js")
+        assert sw.status_code == 200
+        assert "CACHE_NAME" in sw.text
+
+        created = client.post("/api/devices", json={
+            "name": "Sonde salon",
+            "type_id": type_id,
+            "ip": "192.168.52.20",
+            "mac": "AA:BB:CC:DD:EE:92",
+            "protocol": "ping",
+            "reading_kind": "temperature",
+        })
+        assert created.status_code == 200, created.text
+        device_id = created.json()["device"]["id"]
+        try:
+            auto = client.post("/api/automations", json={
+                "name": "Trop chaud",
+                "device_id": device_id,
+                "trigger_kind": "reading_gt",
+                "threshold": 25.0,
+                "cooldown_s": 600,
+                "target_kind": "alert",
+                "alert_message": "Température élevée dans le salon.",
+            })
+            assert auto.status_code == 200, auto.text
+            auto_id = auto.json()["id"]
+
+            t0 = datetime(2026, 12, 8, 14, 0, 0)
+            dev_hot = {**db.get_device(device_id), "state": "online", "reading": "26.5 °C", "reading_kind": "temperature"}
+            fired = automations.evaluate({device_id: "online"}, [dev_hot], now_dt=t0)
+            assert fired == 1
+            alerts = db.list_alerts(unread=True)
+            assert any("Température élevée" in a["message"] for a in alerts)
+
+            # Cooldown should prevent immediate re-trigger
+            assert automations.evaluate({device_id: "online"}, [dev_hot], now_dt=t0 + timedelta(seconds=60)) == 0
+            # After cooldown, it can fire again
+            assert automations.evaluate({device_id: "online"}, [dev_hot], now_dt=t0 + timedelta(seconds=601)) == 1
+
+            # Pausing disables evaluation
+            assert client.post(f"/api/automations/{auto_id}", json={"enabled": False}).status_code == 200
+            assert automations.evaluate({device_id: "online"}, [dev_hot], now_dt=t0 + timedelta(seconds=1300)) == 0
+            assert client.delete(f"/api/automations/{auto_id}").status_code == 200
+        finally:
+            client.delete(f"/api/devices/{device_id}")
+
+    # Verify SSE pub/sub bus does not error when no subscribers are connected
+    events.publish("refresh", {"reason": "test"})
+
