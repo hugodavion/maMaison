@@ -360,6 +360,40 @@ function deviceRow(device) {
   `;
 }
 
+function hiddenTips() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("maison-tips-hidden") || "[]");
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch (_err) {
+    return new Set();
+  }
+}
+
+function dismissTip(id) {
+  const set = hiddenTips();
+  set.add(id);
+  try {
+    localStorage.setItem("maison-tips-hidden", JSON.stringify([...set]));
+  } catch (_err) {}
+}
+
+function resetTips() {
+  try {
+    localStorage.removeItem("maison-tips-hidden");
+  } catch (_err) {}
+}
+
+function tipBubble(id, text) {
+  if (hiddenTips().has(id)) return "";
+  return `
+    <div class="tip-bubble" role="note" aria-label="Conseil">
+      <span class="tip-icon" aria-hidden="true">?</span>
+      <p>${esc(text)}</p>
+      <button type="button" class="tip-close" data-action="dismiss-tip" data-tip="${esc(id)}" aria-label="Fermer ce conseil">Compris</button>
+    </div>
+  `;
+}
+
 function renderDashboard() {
   const data = state.dashboard;
   if (!data) {
@@ -435,6 +469,7 @@ function renderDashboard() {
       <article class="stat partial"><span>À vérifier</span><b>${unsure}</b></article>
     </section>
     ${quickBar}
+    ${counts.total ? tipBubble("dashboard", "Clique sur le nom d'un appareil pour ajuster sa pièce ou ses boutons, ou épingle tes favoris dans sa fiche pour les garder en haut.") : ""}
     ${onboarding}
     ${counts.total ? `
       <div class="section-head">
@@ -527,6 +562,7 @@ function renderScan() {
   }
   const others = (state.network?.adapters || []).filter((item) => item.subnet && item.subnet !== state.network?.suggested_subnet);
   viewEl().innerHTML = `
+    ${tipBubble("scan", "Lance la recherche Wi-Fi, coche uniquement les appareils que tu veux piloter, puis donne-leur un nom simple et une pièce.")}
     <form id="scan-form" class="card stack" data-form="scan">
       <p>Cherche les appareils du Wi-Fi, coche ceux de la maison, donne-leur un nom et une pièce.</p>
       ${state.network?.suggested_subnet ? "" : `<p>Branche cet ordinateur au Wi-Fi de la maison.</p>`}
@@ -641,7 +677,9 @@ function renderSettings() {
   const themePref = currentThemePref();
   const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   const notifState = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+  const hasHiddenTips = hiddenTips().size > 0;
   viewEl().innerHTML = `
+    ${tipBubble("settings", "Scanne le carré avec l'appareil photo de ton téléphone pour piloter la maison à distance, ou ajoute des proches dans « Personnes de la maison ».")}
     <article class="card stack" style="margin-bottom:18px">
       <h2>Apparence et confort</h2>
       <div class="grid-2">
@@ -663,6 +701,7 @@ function renderSettings() {
                 : `<button type="button" class="btn" data-action="enable-notifications">Activer les notifications</button>`}
         </div>
       </div>
+      ${hasHiddenTips ? `<div class="actions"><button type="button" class="btn tiny" data-action="reset-tips">Réafficher les bulles d'aide</button></div>` : ""}
     </article>
     <article class="card login-card" id="phone-card">
       <h2>Relier un téléphone</h2>
@@ -905,6 +944,7 @@ function renderScenes() {
   ).join("");
   viewEl().innerHTML = `
     <div class="stack">
+      ${tipBubble("scenes", "Une scène regroupe plusieurs boutons en un seul appui (ex. Tout éteindre). Un horaire la lance à heure fixe, et une automatisation réagit toute seule à un événement.")}
       ${scenes.map((scene) => `
         <article class="card stack">
           <h2>${esc(scene.name)}</h2>
@@ -1276,6 +1316,7 @@ function commandsInner(device) {
   `).join("");
   return `
     <h2>Boutons</h2>
+    ${!(device.actions || []).length ? tipBubble("device-buttons", "Choisis le type ou la marque de ton appareil dans la liste ci-dessous, clique sur « Ajouter ces boutons », puis essaie-les un par un.") : ""}
     <p class="help">Choisis un modèle, essaie, et garde les boutons qui marchent.</p>
     <div class="inline">
       <select id="preset">${presetOptions()}</select>
@@ -1856,6 +1897,17 @@ document.body.addEventListener("click", async (event) => {
         renderSettings();
       } catch (_err) {}
     }
+    return;
+  }
+  if (action === "dismiss-tip") {
+    dismissTip(el.dataset.tip || "");
+    el.closest(".tip-bubble")?.remove();
+    return;
+  }
+  if (action === "reset-tips") {
+    resetTips();
+    toast("Les bulles d'aide s'afficheront de nouveau.");
+    renderSettings();
     return;
   }
   if (action === "run-action") {

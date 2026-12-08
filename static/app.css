@@ -1012,6 +1012,58 @@ body.lite,
 
 [hidden] { display: none !important; }
 
+.tip-bubble {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-tint);
+  border: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink);
+  position: static;
+  height: auto;
+  top: auto;
+  box-shadow: none;
+}
+
+.tip-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--fill-soft);
+  color: var(--fill-deep);
+}
+
+.tip-bubble p {
+  margin: 0;
+  flex: 1;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.tip-close {
+  flex: none;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fill-deep);
+}
+
+.tip-close:hover {
+  background: var(--glass-strong);
+}
+
 @media (max-width: 800px) {
   .onboarding-steps { grid-template-columns: 1fr; }
   .device-card .btn { min-height: 44px; padding: 10px 16px; }
