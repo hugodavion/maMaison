@@ -311,7 +311,7 @@ function dailyCard(device) {
   ].filter(Boolean).join("");
   const conflict = device.ip_conflict ? `<span class="badge warn">Même adresse qu'un autre</span>` : "";
   const empty = onHouseComputer()
-    ? `<p class="quiet">Pas de bouton. Ouvre la fiche pour en ajouter.</p>`
+    ? `<div class="actions"><button type="button" class="btn" data-action="open-device" data-id="${device.id}">Ajouter des boutons</button></div>`
     : `<p class="quiet">Pas de bouton.</p>`;
   return `
     <article class="device-card">
@@ -864,6 +864,36 @@ function targetLabel(rule) {
   return `alerte « ${rule.alert_message || rule.name} »`;
 }
 
+const DAY_NAMES = [
+  ["1", "Lun"],
+  ["2", "Mar"],
+  ["3", "Mer"],
+  ["4", "Jeu"],
+  ["5", "Ven"],
+  ["6", "Sam"],
+  ["7", "Dim"],
+];
+
+function formatDays(days) {
+  const clean = String(days || "1234567");
+  if (clean === "1234567") return "Tous les jours";
+  if (clean === "12345") return "Du lundi au vendredi";
+  if (clean === "67") return "Week-end";
+  return DAY_NAMES.filter(([id]) => clean.includes(id)).map(([, label]) => label).join(", ");
+}
+
+function syncAutomationForm() {
+  const form = document.querySelector('form[data-form="automation"]');
+  if (!form) return;
+  const trigger = form.querySelector('[name="trigger_kind"]')?.value || "offline";
+  const target = form.querySelector('[name="target_kind"]')?.value || "alert";
+  const showThreshold = trigger === "reading_gt" || trigger === "reading_lt";
+  form.querySelectorAll("[data-auto-threshold]").forEach((el) => { el.hidden = !showThreshold; });
+  form.querySelectorAll("[data-auto-alert]").forEach((el) => { el.hidden = target !== "alert"; });
+  form.querySelectorAll("[data-auto-scene]").forEach((el) => { el.hidden = target !== "scene"; });
+  form.querySelectorAll("[data-auto-action]").forEach((el) => { el.hidden = target !== "action"; });
+}
+
 function renderScenes() {
   const scenes = state.scenes || [];
   const schedules = state.dashboard?.schedules || state.schedules || [];
@@ -886,7 +916,7 @@ function renderScenes() {
         </article>
       `).join("") || `<p class="empty">Pas encore de scène.</p>`}
       ${schedules.length ? `<h2>Horaires</h2>${schedules.map((item) => `
-        <p class="inline">${esc(item.scene_name || "")} · ${esc(item.hhmm)} ${onHouseComputer() ? `<button type="button" class="btn" data-action="delete-schedule" data-id="${item.id}">Retirer</button>` : ""}</p>
+        <p class="inline">${esc(item.scene_name || "")} · ${esc(item.hhmm)} · ${esc(formatDays(item.days))} ${onHouseComputer() ? `<button type="button" class="btn" data-action="delete-schedule" data-id="${item.id}">Retirer</button>` : ""}</p>
       `).join("")}` : ""}
       ${automations.length ? `
         <h2>Automatisations (Si → Alors)</h2>
@@ -909,53 +939,56 @@ function renderScenes() {
         ${(state.devices || []).length ? `
         <form class="card stack" data-form="automation">
           <h2>Nouvelle automatisation (Si → Alors)</h2>
-          <label>Nom <input name="name" placeholder="Ex. Alerte congélateur ou Lumière du soir" required></label>
-          <div class="grid-3">
+          <p class="help">Choisis un événement, puis ce que la maison doit faire automatiquement.</p>
+          <label>Nom de la règle <input name="name" placeholder="Ex. Alerte congélateur ou Lumière du soir" required></label>
+          <div class="grid-2">
             <label>Si l'appareil
               <select name="device_id">${(state.devices || []).map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join("")}</select>
             </label>
-            <label>Condition
+            <label>Quand il…
               <select name="trigger_kind">
-                <option value="offline">Passe hors-ligne</option>
+                <option value="offline">Ne répond plus (hors-ligne)</option>
                 <option value="online">Revient en ligne</option>
-                <option value="reading_gt">Mesure supérieure à</option>
-                <option value="reading_lt">Mesure inférieure à</option>
+                <option value="reading_gt">Dépasse une valeur (>)</option>
+                <option value="reading_lt">Passe sous une valeur (<)</option>
               </select>
             </label>
-            <label>Seuil (si mesure)
-              <input name="threshold" type="number" step="0.1" placeholder="Ex. 24">
-            </label>
           </div>
-          <div class="grid-3">
-            <label>Alors
-              <select name="target_kind">
-                <option value="alert">Créer une alerte</option>
-                ${scenes.length ? `<option value="scene">Lancer une scène</option>` : ""}
-                ${actionChoices ? `<option value="action">Lancer un bouton</option>` : ""}
-              </select>
-            </label>
-            <label>Message d'alerte (si alerte)
-              <input name="alert_message" placeholder="Facultatif">
-            </label>
-            <label>Délai mini entre 2 déclenchements (sec)
-              <input name="cooldown_s" type="number" min="30" max="86400" value="300">
-            </label>
-          </div>
-          ${(scenes.length || actionChoices) ? `
+          <label data-auto-threshold hidden>Valeur limite
+            <input name="threshold" type="number" step="0.1" placeholder="Ex. 24">
+          </label>
           <div class="grid-2">
-            ${scenes.length ? `<label>Scène cible (si « Lancer une scène »)
-              <select name="scene_id"><option value="">—</option>${scenes.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
-            </label>` : ""}
-            ${actionChoices ? `<label>Bouton cible (si « Lancer un bouton »)
-              <select name="target_action"><option value="">—</option>${actionChoices}</select>
-            </label>` : ""}
+            <label>Alors faire…
+              <select name="target_kind">
+                <option value="alert">Afficher une alerte</option>
+                ${scenes.length ? `<option value="scene">Lancer une scène</option>` : ""}
+                ${actionChoices ? `<option value="action">Appuyer sur un bouton</option>` : ""}
+              </select>
+            </label>
+            <label>Attendre avant de recommencer
+              <select name="cooldown_s">
+                <option value="60">1 minute</option>
+                <option value="300" selected>5 minutes</option>
+                <option value="900">15 minutes</option>
+                <option value="3600">1 heure</option>
+                <option value="21600">6 heures</option>
+              </select>
+            </label>
           </div>
-          ` : ""}
+          <label data-auto-alert>Message de l'alerte (facultatif)
+            <input name="alert_message" placeholder="Ex. Le congélateur ne répond plus">
+          </label>
+          ${scenes.length ? `<label data-auto-scene hidden>Scène à lancer
+            <select name="scene_id">${scenes.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+          </label>` : ""}
+          ${actionChoices ? `<label data-auto-action hidden>Bouton à lancer
+            <select name="target_action">${actionChoices}</select>
+          </label>` : ""}
           <details>
-            <summary>Plage horaire optionnelle</summary>
+            <summary>Limiter à une plage horaire (facultatif)</summary>
             <div class="grid-2">
-              <label>Entre (HH:MM) <input name="start_hhmm" placeholder="20:00"></label>
-              <label>Et (HH:MM) <input name="end_hhmm" placeholder="07:00"></label>
+              <label>À partir de <input type="time" name="start_hhmm"></label>
+              <label>Jusqu'à <input type="time" name="end_hhmm"></label>
             </div>
           </details>
           <button class="btn primary" type="submit">Ajouter l'automatisation</button>
@@ -972,15 +1005,23 @@ function renderScenes() {
         </form>
         <form class="card stack" data-form="schedule">
           <h2>Horaire</h2>
-          <label>Scène <select name="scene_id">${(scenes).map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join("")}</select></label>
-          <label>Heure <input name="hhmm" placeholder="07:30" required></label>
-          <label>Jours <input name="days" value="1234567"></label>
-          <p class="help">1 est lundi. L'horaire ne part pas si cet ordinateur est éteint.</p>
+          <div class="grid-2">
+            <label>Scène <select name="scene_id">${(scenes).map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join("")}</select></label>
+            <label>Heure <input type="time" name="hhmm" value="07:30" required></label>
+          </div>
+          <div>
+            <p style="margin:0 0 8px;font-size:14px;font-weight:600">Jours</p>
+            <div class="day-picks">
+              ${DAY_NAMES.map(([id, label]) => `<label class="day-pick"><input type="checkbox" name="day" value="${id}" checked><span>${label}</span></label>`).join("")}
+            </div>
+          </div>
+          <p class="help">L'horaire ne part pas si cet ordinateur est éteint.</p>
           <button class="btn" type="submit">Ajouter</button>
         </form>
       ` : ""}
     </div>
   `;
+  syncAutomationForm();
 }
 
 function render() {
@@ -2111,7 +2152,8 @@ document.body.addEventListener("submit", async (event) => {
     }
     if (kind === "schedule") {
       const data = Object.fromEntries(new FormData(form).entries());
-      await api("/api/schedules", { method: "POST", body: { scene_id: Number(data.scene_id), hhmm: data.hhmm, days: data.days } });
+      const days = [...form.querySelectorAll('[name="day"]:checked')].map((box) => box.value).join("");
+      await api("/api/schedules", { method: "POST", body: { scene_id: Number(data.scene_id), hhmm: data.hhmm, days } });
       toast("Horaire enregistré.");
       await refreshView();
       return;
@@ -2188,6 +2230,9 @@ document.body.addEventListener("change", (event) => {
       else localStorage.removeItem("color-scheme");
     } catch (_err) {}
     if (window.__applyColorScheme) window.__applyColorScheme(val === "system" ? null : val);
+  }
+  if (event.target.name === "trigger_kind" || event.target.name === "target_kind") {
+    syncAutomationForm();
   }
 });
 

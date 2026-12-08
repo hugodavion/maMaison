@@ -985,6 +985,33 @@ body.lite,
   flex-wrap: wrap;
 }
 
+.day-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.day-pick {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 99px;
+  background: var(--glass-tint);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  font-weight: 560;
+}
+
+.day-pick input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+[hidden] { display: none !important; }
+
 @media (max-width: 800px) {
   .onboarding-steps { grid-template-columns: 1fr; }
   .device-card .btn { min-height: 44px; padding: 10px 16px; }
