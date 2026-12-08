@@ -247,6 +247,10 @@ export default async function handler(req, res) {
     send(res, 200, snap.schedules || []);
     return;
   }
+  if (method === "GET" && parts.length === 1 && parts[0] === "automations") {
+    send(res, 200, snap.automations || []);
+    return;
+  }
   if (method === "GET" && parts.length === 1 && parts[0] === "alerts") {
     send(res, 200, snap.alerts || []);
     return;

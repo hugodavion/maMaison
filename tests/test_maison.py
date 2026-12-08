@@ -699,10 +699,29 @@ def test_conditional_automations_and_pwa_assets():
             # Pausing disables evaluation
             assert client.post(f"/api/automations/{auto_id}", json={"enabled": False}).status_code == 200
             assert automations.evaluate({device_id: "online"}, [dev_hot], now_dt=t0 + timedelta(seconds=1300)) == 0
+
+            # Snapshot exposes automations for phone relay
+            assert any(a["id"] == auto_id for a in distant.snapshot()["automations"])
+
+            # Validation guards: invalid clock time, half window, nonexistent scene
+            assert client.post("/api/automations", json={
+                "name": "Heure invalide", "device_id": device_id, "trigger_kind": "offline",
+                "start_hhmm": "99:99", "end_hhmm": "23:00", "target_kind": "alert",
+            }).status_code == 400
+            assert client.post("/api/automations", json={
+                "name": "Demi plage", "device_id": device_id, "trigger_kind": "offline",
+                "start_hhmm": "20:00", "target_kind": "alert",
+            }).status_code == 400
+            assert client.post("/api/automations", json={
+                "name": "Scene absente", "device_id": device_id, "trigger_kind": "offline",
+                "target_kind": "scene", "scene_id": 999999,
+            }).status_code == 404
+
             assert client.delete(f"/api/automations/{auto_id}").status_code == 200
         finally:
             client.delete(f"/api/devices/{device_id}")
 
-    # Verify SSE pub/sub bus does not error when no subscribers are connected
+    # Verify SSE pub/sub bus publish and shutdown do not error
     events.publish("refresh", {"reason": "test"})
+    events.shutdown()
 

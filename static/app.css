@@ -181,6 +181,21 @@ body {
   opacity: 0.7;
 }
 
+@media (prefers-color-scheme: dark) {
+  .sky::before,
+  .sky::after { opacity: 0.16; }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .sky::before,
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .sky::after {
+  opacity: 0.16;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) .sky::before,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .sky::after {
+  opacity: 0.7;
+}
+
 .sky::before {
   width: 42vw;
   height: 42vw;

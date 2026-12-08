@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.paths import home_root
@@ -1045,7 +1045,7 @@ def retarget_by_hostname(hosts: dict[str, str]) -> list[dict]:
 def save_reading(device_id: int, value: str, numeric_value: float | None = None) -> None:
     """Persist the latest reading on the device and append a point to reading_history."""
     stamp = now()
-    cutoff = (datetime.now().replace(microsecond=0) - __import__("datetime").timedelta(days=7)).isoformat()
+    cutoff = (datetime.now().replace(microsecond=0) - timedelta(days=7)).isoformat()
     with session() as conn:
         conn.execute(
             "UPDATE devices SET reading = ?, updated_at = ? WHERE id = ?",
@@ -1067,7 +1067,7 @@ def save_reading(device_id: int, value: str, numeric_value: float | None = None)
 def list_reading_history(device_id: int, hours: int = 24) -> list[dict]:
     """Return chronological reading history points for a device over the requested window."""
     span = max(1, min(int(hours or 24), 168))
-    since = (datetime.now().replace(microsecond=0) - __import__("datetime").timedelta(hours=span)).isoformat()
+    since = (datetime.now().replace(microsecond=0) - timedelta(hours=span)).isoformat()
     with session() as conn:
         rows = conn.execute(
             """

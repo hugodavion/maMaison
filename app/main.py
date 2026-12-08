@@ -144,6 +144,9 @@ async def lifespan(_app: FastAPI):
     if os.environ.get("MAISON_OPEN_BROWSER") == "1":
         threading.Timer(0.7, lambda: webbrowser.open("http://127.0.0.1:8787")).start()
     yield
+    from app import events
+
+    events.shutdown()
     distant.stop()
     monitor.stop()
 
@@ -400,6 +403,8 @@ async def event_stream():
             while True:
                 try:
                     frame = await asyncio.wait_for(queue.get(), timeout=20.0)
+                    if frame is None:
+                        break
                     yield frame
                 except asyncio.TimeoutError:
                     yield "event: ping\ndata: {}\n\n"
@@ -1061,10 +1066,18 @@ class ScheduleBody(BaseModel):
     days: str = "1234567"
 
 
+def _valid_hhmm(value: str) -> bool:
+    """Return True if value is a valid 24-hour HH:MM clock time."""
+    if not re.fullmatch(r"\d{2}:\d{2}", value or ""):
+        return False
+    hh, mm = int(value[:2]), int(value[3:])
+    return 0 <= hh <= 23 and 0 <= mm <= 59
+
+
 @app.post("/api/schedules")
 def schedules_create(body: ScheduleBody):
-    if not re.fullmatch(r"\d{2}:\d{2}", body.hhmm or ""):
-        raise HTTPException(status_code=400, detail="Indique l'heure, par exemple 07:30.")
+    if not _valid_hhmm(body.hhmm or ""):
+        raise HTTPException(status_code=400, detail="Indique l'heure valide (00:00 à 23:59), par exemple 07:30.")
     days = re.sub(r"[^1-7]", "", body.days or "")
     if not days:
         raise HTTPException(status_code=400, detail="Indique au moins un jour.")
@@ -1116,13 +1129,20 @@ def automations_create(body: AutomationBody):
         raise HTTPException(status_code=400, detail="Déclencheur inconnu.")
     if body.trigger_kind in {"reading_gt", "reading_lt"} and body.threshold is None:
         raise HTTPException(status_code=400, detail="Indique un seuil numérique.")
-    for hhmm in (body.start_hhmm, body.end_hhmm):
-        if hhmm and not re.fullmatch(r"\d{2}:\d{2}", hhmm):
-            raise HTTPException(status_code=400, detail="Indique l'heure au format HH:MM.")
+    start_hhmm = (body.start_hhmm or "").strip()
+    end_hhmm = (body.end_hhmm or "").strip()
+    if bool(start_hhmm) != bool(end_hhmm):
+        raise HTTPException(status_code=400, detail="Indique les deux bornes horaires (début et fin), ou laisse les deux vides.")
+    for hhmm in (start_hhmm, end_hhmm):
+        if hhmm and not _valid_hhmm(hhmm):
+            raise HTTPException(status_code=400, detail="Indique une heure valide (00:00 à 23:59).")
     if body.target_kind not in auto_mod.TARGET_KINDS:
         raise HTTPException(status_code=400, detail="Action cible inconnue.")
-    if body.target_kind == "scene" and not body.scene_id:
-        raise HTTPException(status_code=400, detail="Choisis une scène à lancer.")
+    if body.target_kind == "scene":
+        if not body.scene_id:
+            raise HTTPException(status_code=400, detail="Choisis une scène à lancer.")
+        if not any(s["id"] == body.scene_id for s in db.list_scenes()):
+            raise HTTPException(status_code=404, detail="Scène introuvable.")
     if body.target_kind == "action":
         if not body.target_device_id or not body.target_action_id:
             raise HTTPException(status_code=400, detail="Choisis un appareil et un bouton.")

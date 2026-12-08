@@ -59,6 +59,7 @@ const state = {
   updateInfo: null,
   readingHours: 24,
   seenAlertIds: new Set(),
+  alertsPrimed: false,
   pickHouse: false,
   chosenHouse: "",
   pending: new Set(),
@@ -208,13 +209,21 @@ function paintChrome() {
 }
 
 function notifyNewAlerts(alerts) {
-  if (!Array.isArray(alerts) || !alerts.length) return;
+  if (!Array.isArray(alerts)) return;
+  if (!state.alertsPrimed) {
+    for (const item of alerts) {
+      const id = item.id || item.message;
+      if (id) state.seenAlertIds.add(id);
+    }
+    state.alertsPrimed = true;
+    return;
+  }
   const canNotify = typeof Notification !== "undefined" && Notification.permission === "granted";
   for (const item of alerts) {
     const id = item.id || item.message;
     if (!id || state.seenAlertIds.has(id)) continue;
     state.seenAlertIds.add(id);
-    if (canNotify && state.seenAlertIds.size > 0 && document.visibilityState !== "visible") {
+    if (canNotify && document.visibilityState !== "visible") {
       try {
         new Notification("maMaisonConnectee", { body: item.message, icon: "/assets/icon.svg" });
       } catch (_err) {}
@@ -897,6 +906,7 @@ function renderScenes() {
         `).join("")}
       ` : ""}
       ${onHouseComputer() ? `
+        ${(state.devices || []).length ? `
         <form class="card stack" data-form="automation">
           <h2>Nouvelle automatisation (Si → Alors)</h2>
           <label>Nom <input name="name" placeholder="Ex. Alerte congélateur ou Lumière du soir" required></label>
@@ -931,21 +941,26 @@ function renderScenes() {
               <input name="cooldown_s" type="number" min="30" max="86400" value="300">
             </label>
           </div>
+          ${(scenes.length || actionChoices) ? `
+          <div class="grid-2">
+            ${scenes.length ? `<label>Scène cible (si « Lancer une scène »)
+              <select name="scene_id"><option value="">—</option>${scenes.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+            </label>` : ""}
+            ${actionChoices ? `<label>Bouton cible (si « Lancer un bouton »)
+              <select name="target_action"><option value="">—</option>${actionChoices}</select>
+            </label>` : ""}
+          </div>
+          ` : ""}
           <details>
-            <summary>Cible (scène / bouton) et plage horaire optionnelle</summary>
+            <summary>Plage horaire optionnelle</summary>
             <div class="grid-2">
-              <label>Scène cible
-                <select name="scene_id"><option value="">—</option>${scenes.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
-              </label>
-              <label>Bouton cible
-                <select name="target_action"><option value="">—</option>${actionChoices}</select>
-              </label>
               <label>Entre (HH:MM) <input name="start_hhmm" placeholder="20:00"></label>
               <label>Et (HH:MM) <input name="end_hhmm" placeholder="07:00"></label>
             </div>
           </details>
           <button class="btn primary" type="submit">Ajouter l'automatisation</button>
         </form>
+        ` : `<p class="quiet">Ajoute au moins un appareil avant de créer une automatisation.</p>`}
         <form class="card stack" data-form="scene">
           <h2>Nouvelle scène</h2>
           <label>Nom <input name="name" required></label>

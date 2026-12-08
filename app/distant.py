@@ -474,6 +474,7 @@ def snapshot() -> dict:
         },
         "scenes": db.list_scenes(),
         "schedules": db.list_schedules(),
+        "automations": db.list_automations(),
         "alerts": db.list_alerts(unread=True),
         "network": {
             "hostname": "",

@@ -27,8 +27,8 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  // Never cache API calls or SSE streams.
-  if (url.pathname.startsWith("/api/")) return;
+  // Only intercept same-origin requests and never cache API calls or SSE streams.
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   event.respondWith(
     fetch(req)
       .then((res) => {
