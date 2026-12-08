@@ -1,9 +1,9 @@
 /* Lightweight Service Worker for PWA installability and shell caching. */
-const CACHE_NAME = "mamaison-shell-v1";
+const CACHE_NAME = "mamaison-shell-v2";
 const SHELL_ASSETS = [
-  "/assets/app.css?v=23",
-  "/assets/app.js?v=23",
-  "/assets/theme.js?v=23",
+  "/assets/app.css?v=24",
+  "/assets/app.js?v=24",
+  "/assets/theme.js?v=24",
   "/assets/icon.svg",
 ];
 
