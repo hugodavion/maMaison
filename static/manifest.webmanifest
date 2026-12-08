@@ -1,0 +1,19 @@
+{
+  "name": "maMaisonConnectee",
+  "short_name": "maMaison",
+  "description": "Console locale et relais distant pour piloter les appareils de la maison.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#d7e1ec",
+  "theme_color": "#3d73a8",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -54,6 +54,11 @@ const state = {
   presets: [],
   scenes: [],
   schedules: [],
+  automations: [],
+  liveStatus: "ok",
+  updateInfo: null,
+  readingHours: 24,
+  seenAlertIds: new Set(),
   pickHouse: false,
   chosenHouse: "",
   pending: new Set(),
@@ -183,6 +188,37 @@ function paintChrome() {
   if (meta) {
     meta.hidden = true;
     meta.textContent = "";
+  }
+  const pill = document.getElementById("live-pill");
+  if (pill) {
+    const inSetup = state.view === "link" || state.view === "login" || state.view === "install";
+    if (inSetup) {
+      pill.hidden = true;
+    } else if (state.updateInfo && state.updateInfo.newer && onHouseComputer()) {
+      pill.hidden = false;
+      pill.className = "status-pill is-update";
+      pill.innerHTML = `<a href="${esc(state.updateInfo.download)}" style="color:inherit;text-decoration:none">Mise à jour ${esc(state.updateInfo.latest)}</a>`;
+    } else {
+      const online = onHouseComputer() ? state.liveStatus !== "offline" : state.dashboard?.house?.online !== false;
+      pill.hidden = false;
+      pill.className = `status-pill ${online ? "is-online" : "is-offline"}`;
+      pill.textContent = online ? (onHouseComputer() ? "En direct" : "Maison en ligne") : "Hors-ligne";
+    }
+  }
+}
+
+function notifyNewAlerts(alerts) {
+  if (!Array.isArray(alerts) || !alerts.length) return;
+  const canNotify = typeof Notification !== "undefined" && Notification.permission === "granted";
+  for (const item of alerts) {
+    const id = item.id || item.message;
+    if (!id || state.seenAlertIds.has(id)) continue;
+    state.seenAlertIds.add(id);
+    if (canNotify && state.seenAlertIds.size > 0 && document.visibilityState !== "visible") {
+      try {
+        new Notification("maMaisonConnectee", { body: item.message, icon: "/assets/icon.svg" });
+      } catch (_err) {}
+    }
   }
 }
 
@@ -324,12 +360,52 @@ function renderDashboard() {
   const counts = data.counts || {};
   const house = data.house;
   const alerts = (data.alerts || []).map((item) => item.message).filter(Boolean);
+  notifyNewAlerts(data.alerts || []);
   const houseNote = [
     house && !house.online ? `<p class="house-note">La maison ne répond pas. Allume l'ordinateur où maMaisonConnectee est installé, et laisse le programme ouvert.</p>` : "",
     alerts.length ? `<p class="house-note">${esc(alerts[0])} <button type="button" class="btn" data-action="read-alerts">Vu</button></p>` : "",
   ].join("");
   const unsure = (counts.degraded || 0) + (counts.unknown || 0);
   const devices = data.devices || [];
+  const quickScenes = (state.scenes || []).slice(0, 4).map((scene) => (
+    `<button type="button" class="btn primary quick-btn" data-action="run-scene" data-id="${scene.id}">${esc(scene.name)}</button>`
+  ));
+  const quickPinned = devices
+    .filter((dev) => dev.pinned && (dev.actions || []).some((a) => a.kind !== "stream"))
+    .slice(0, 4)
+    .map((dev) => {
+      const act = dev.actions.find((a) => a.kind !== "stream");
+      return `<button type="button" class="btn quick-btn" data-action="run-action" data-id="${dev.id}" data-command="${act.id}">${esc(dev.name)} · ${esc(act.label)}</button>`;
+    });
+  const quickBar = (quickScenes.length || quickPinned.length)
+    ? `<section aria-label="Actions rapides"><div class="section-head"><h2>Actions rapides</h2></div><div class="quick-actions">${quickScenes.join("")}${quickPinned.join("")}</div></section>`
+    : "";
+  const onboarding = !counts.total && onHouseComputer()
+    ? `
+      <section class="card onboarding">
+        <h2>Bienvenue dans ta maison connectée</h2>
+        <p class="help">En 3 étapes simples, tes appareils sont prêts sur cet ordinateur et sur ton téléphone.</p>
+        <div class="onboarding-steps">
+          <div class="onboarding-step">
+            <strong>1. Chercher le Wi-Fi</strong>
+            <p class="quiet">Repère automatiquement les prises, lampes, volets et capteurs de la maison.</p>
+          </div>
+          <div class="onboarding-step">
+            <strong>2. Ranger par pièce</strong>
+            <p class="quiet">Donne un nom clair et choisis un modèle (Shelly, Tasmota, Hue, WLED…).</p>
+          </div>
+          <div class="onboarding-step">
+            <strong>3. Relier le téléphone</strong>
+            <p class="quiet">Scanne le carré dans Réglages pour tout piloter depuis l'écran d'accueil.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn primary" data-action="nav" data-view="scan">Lancer la recherche Wi-Fi</button>
+          <button type="button" class="btn" data-action="add-device">Ajouter manuellement</button>
+        </div>
+      </section>
+    `
+    : (!counts.total ? `<p class="empty">Aucun appareil pour l'instant. La recherche se fait sur l'ordinateur de la maison.</p>` : "");
   const chips = [
     ["all", "Tous"],
     ["problem", "Sans réponse"],
@@ -349,7 +425,8 @@ function renderDashboard() {
       <article class="stat offline"><span>Sans réponse</span><b>${counts.offline || 0}</b></article>
       <article class="stat partial"><span>À vérifier</span><b>${unsure}</b></article>
     </section>
-    ${counts.total ? "" : `<p class="empty">${onHouseComputer() ? "Aucun appareil pour l'instant. Cherche ceux du Wi-Fi, puis donne-leur un nom et une pièce." : "Aucun appareil pour l'instant. La recherche se fait sur l'ordinateur de la maison."}</p>`}
+    ${quickBar}
+    ${onboarding}
     ${counts.total ? `
       <div class="section-head">
         <h2>Pièces</h2>
@@ -541,9 +618,43 @@ function renderFresh(item) {
   `;
 }
 
+function currentThemePref() {
+  try {
+    const val = localStorage.getItem("color-scheme");
+    return val === "light" || val === "dark" ? val : "system";
+  } catch (_err) {
+    return "system";
+  }
+}
+
 function renderSettings() {
   const settings = state.settings || {};
+  const themePref = currentThemePref();
+  const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const notifState = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
   viewEl().innerHTML = `
+    <article class="card stack" style="margin-bottom:18px">
+      <h2>Apparence et confort</h2>
+      <div class="grid-2">
+        <label>Thème de l'interface
+          <select id="theme-select">
+            <option value="system"${themePref === "system" ? " selected" : ""}>Automatique (actuellement ${sysDark ? "sombre" : "clair"})</option>
+            <option value="light"${themePref === "light" ? " selected" : ""}>Clair</option>
+            <option value="dark"${themePref === "dark" ? " selected" : ""}>Sombre</option>
+          </select>
+        </label>
+        <div>
+          <p style="margin:0 0 6px">Alertes navigateur</p>
+          ${notifState === "granted"
+            ? `<p class="quiet">Activées : tu seras prévenu en cas d'alerte.</p>`
+            : notifState === "denied"
+              ? `<p class="quiet">Bloquées dans les réglages du navigateur.</p>`
+              : notifState === "unsupported"
+                ? `<p class="quiet">Non disponible sur ce navigateur.</p>`
+                : `<button type="button" class="btn" data-action="enable-notifications">Activer les notifications</button>`}
+        </div>
+      </div>
+    </article>
     <article class="card login-card" id="phone-card">
       <h2>Relier un téléphone</h2>
       <p>Scanne ce carré avec l'appareil photo. La page s'ouvre. Tape le mot de passe de cette maison, puis les 6 chiffres.</p>
@@ -730,9 +841,29 @@ async function loadHouseExtras() {
   } catch (_err) {}
 }
 
+function triggerLabel(rule) {
+  if (rule.trigger_kind === "offline") return "passe hors-ligne";
+  if (rule.trigger_kind === "online") return "revient en ligne";
+  if (rule.trigger_kind === "reading_gt") return `mesure > ${rule.threshold}`;
+  if (rule.trigger_kind === "reading_lt") return `mesure < ${rule.threshold}`;
+  return rule.trigger_kind;
+}
+
+function targetLabel(rule) {
+  if (rule.target_kind === "scene") return `lancer « ${rule.scene_name || "scène"} »`;
+  if (rule.target_kind === "action") return `${rule.target_device_name || "appareil"} · ${rule.target_action_label || "bouton"}`;
+  return `alerte « ${rule.alert_message || rule.name} »`;
+}
+
 function renderScenes() {
   const scenes = state.scenes || [];
   const schedules = state.dashboard?.schedules || state.schedules || [];
+  const automations = state.automations || [];
+  const actionChoices = (state.devices || []).flatMap((device) =>
+    (device.actions || [])
+      .filter((item) => item.kind !== "stream")
+      .map((item) => `<option value="${device.id}:${item.id}">${esc(device.name)} · ${esc(item.label)}</option>`)
+  ).join("");
   viewEl().innerHTML = `
     <div class="stack">
       ${scenes.map((scene) => `
@@ -748,7 +879,73 @@ function renderScenes() {
       ${schedules.length ? `<h2>Horaires</h2>${schedules.map((item) => `
         <p class="inline">${esc(item.scene_name || "")} · ${esc(item.hhmm)} ${onHouseComputer() ? `<button type="button" class="btn" data-action="delete-schedule" data-id="${item.id}">Retirer</button>` : ""}</p>
       `).join("")}` : ""}
+      ${automations.length ? `
+        <h2>Automatisations (Si → Alors)</h2>
+        ${automations.map((rule) => `
+          <article class="card auto-row">
+            <div>
+              <strong>${esc(rule.name)}</strong>
+              <p class="quiet">Si ${esc(rule.device_name)} ${esc(triggerLabel(rule))}${rule.start_hhmm && rule.end_hhmm ? ` (${esc(rule.start_hhmm)}–${esc(rule.end_hhmm)})` : ""} → ${esc(targetLabel(rule))}</p>
+            </div>
+            ${onHouseComputer() ? `
+              <div class="actions">
+                <button type="button" class="btn" data-action="toggle-automation" data-id="${rule.id}" data-enabled="${rule.enabled ? "0" : "1"}">${rule.enabled ? "Pause" : "Activer"}</button>
+                <button type="button" class="btn" data-action="delete-automation" data-id="${rule.id}">Retirer</button>
+              </div>
+            ` : ""}
+          </article>
+        `).join("")}
+      ` : ""}
       ${onHouseComputer() ? `
+        <form class="card stack" data-form="automation">
+          <h2>Nouvelle automatisation (Si → Alors)</h2>
+          <label>Nom <input name="name" placeholder="Ex. Alerte congélateur ou Lumière du soir" required></label>
+          <div class="grid-3">
+            <label>Si l'appareil
+              <select name="device_id">${(state.devices || []).map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join("")}</select>
+            </label>
+            <label>Condition
+              <select name="trigger_kind">
+                <option value="offline">Passe hors-ligne</option>
+                <option value="online">Revient en ligne</option>
+                <option value="reading_gt">Mesure supérieure à</option>
+                <option value="reading_lt">Mesure inférieure à</option>
+              </select>
+            </label>
+            <label>Seuil (si mesure)
+              <input name="threshold" type="number" step="0.1" placeholder="Ex. 24">
+            </label>
+          </div>
+          <div class="grid-3">
+            <label>Alors
+              <select name="target_kind">
+                <option value="alert">Créer une alerte</option>
+                ${scenes.length ? `<option value="scene">Lancer une scène</option>` : ""}
+                ${actionChoices ? `<option value="action">Lancer un bouton</option>` : ""}
+              </select>
+            </label>
+            <label>Message d'alerte (si alerte)
+              <input name="alert_message" placeholder="Facultatif">
+            </label>
+            <label>Délai mini entre 2 déclenchements (sec)
+              <input name="cooldown_s" type="number" min="30" max="86400" value="300">
+            </label>
+          </div>
+          <details>
+            <summary>Cible (scène / bouton) et plage horaire optionnelle</summary>
+            <div class="grid-2">
+              <label>Scène cible
+                <select name="scene_id"><option value="">—</option>${scenes.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+              </label>
+              <label>Bouton cible
+                <select name="target_action"><option value="">—</option>${actionChoices}</select>
+              </label>
+              <label>Entre (HH:MM) <input name="start_hhmm" placeholder="20:00"></label>
+              <label>Et (HH:MM) <input name="end_hhmm" placeholder="07:00"></label>
+            </div>
+          </details>
+          <button class="btn primary" type="submit">Ajouter l'automatisation</button>
+        </form>
         <form class="card stack" data-form="scene">
           <h2>Nouvelle scène</h2>
           <label>Nom <input name="name" required></label>
@@ -801,6 +998,43 @@ function blankDevice() {
   };
 }
 
+function renderSparkline(points, hours) {
+  const nums = (points || []).filter((p) => p.numeric_value !== null && p.numeric_value !== undefined && !Number.isNaN(Number(p.numeric_value)));
+  if (nums.length < 2) return "";
+  const values = nums.map((p) => Number(p.numeric_value));
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const w = 320;
+  const h = 84;
+  const pad = 6;
+  const coords = nums.map((p, idx) => {
+    const x = pad + (idx / (nums.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((Number(p.numeric_value) - min) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const last = nums[nums.length - 1];
+  return `
+    <section class="sparkline-card">
+      <div class="sparkline-head">
+        <strong>Historique (${hours === 168 ? "7 jours" : "24 heures"})</strong>
+        <div class="chips">
+          <button type="button" class="chip${hours === 24 ? " is-on" : ""}" data-action="reading-hours" data-hours="24">24h</button>
+          <button type="button" class="chip${hours === 168 ? " is-on" : ""}" data-action="reading-hours" data-hours="168">7j</button>
+        </div>
+      </div>
+      <svg class="sparkline-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Courbe des mesures">
+        <polyline fill="none" stroke="var(--fill)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${coords}"/>
+      </svg>
+      <div class="sparkline-stats">
+        <span>Min : ${min}</span>
+        <span>Max : ${max}</span>
+        <span>Dernier : ${esc(last.value)}</span>
+      </div>
+    </section>
+  `;
+}
+
 function renderModal() {
   const root = document.getElementById("modal-root");
   if (!state.modal) {
@@ -812,6 +1046,7 @@ function renderModal() {
   const device = state.modal.device;
   const history = state.modal.history || [];
   const log = state.modal.log || [];
+  const readingHistory = state.modal.readings || [];
   const pageable = device.protocol === "http" || device.protocol === "https";
   if (!onHouseComputer() && device.id) {
     const historyBlock = history.length ? `<div><p>Adresses précédentes</p><ul class="history">${history.map(historyItem).join("")}</ul></div>` : "";
@@ -858,8 +1093,9 @@ function renderModal() {
           <input name="ip" class="mono" value="${esc(device.ip)}" spellcheck="false" autocomplete="off" required>
         </label>
         <p class="help">Le programme la remet à jour si l'appareil redémarre.</p>
-        <details ${advanced ? "open" : ""}>
-          <summary>Plus de réglages</summary>
+        ${renderSparkline(readingHistory, state.readingHours)}
+        <details>
+          <summary>Détails techniques et réglages avancés</summary>
           <div class="stack">
             <div class="grid-3">
               <label>Comment le joindre <select name="protocol">${protocolOptions(device.protocol || "ping")}</select></label>
@@ -1125,7 +1361,7 @@ function pageUrl(fields) {
 }
 
 async function hydrate() {
-  const [devices, types, rooms, settings, network, dashboard, presets, scenes, schedules] = await Promise.all([
+  const [devices, types, rooms, settings, network, dashboard, presets, scenes, schedules, automations] = await Promise.all([
     api("/api/devices"),
     api("/api/types"),
     api("/api/rooms"),
@@ -1135,6 +1371,7 @@ async function hydrate() {
     api("/api/presets"),
     api("/api/scenes").catch(() => []),
     api("/api/schedules").catch(() => []),
+    api("/api/automations").catch(() => []),
   ]);
   state.devices = devices;
   state.types = types;
@@ -1145,15 +1382,23 @@ async function hydrate() {
   state.presets = presets;
   state.scenes = scenes;
   state.schedules = schedules;
+  state.automations = automations;
+  if (onHouseComputer() && !state.updateInfo) {
+    api("/api/update").then((info) => {
+      state.updateInfo = info;
+      paintChrome();
+    }).catch(() => {});
+  }
 }
 
 async function openDevice(id) {
-  const [device, history, log] = await Promise.all([
+  const [device, history, log, readings] = await Promise.all([
     api(`/api/devices/${id}`),
     api(`/api/devices/${id}/history`).catch(() => []),
     api(`/api/devices/${id}/commands`).catch(() => []),
+    api(`/api/devices/${id}/readings?hours=${state.readingHours}`).catch(() => []),
   ]);
-  state.modal = { device, history, log, error: "", test: null, conflict: false };
+  state.modal = { device, history, log, readings, error: "", test: null, conflict: false };
   renderModal();
 }
 
@@ -1521,6 +1766,42 @@ document.body.addEventListener("click", async (event) => {
     }
     return;
   }
+  if (action === "toggle-automation") {
+    try {
+      await api(`/api/automations/${el.dataset.id}`, {
+        method: "POST",
+        body: { enabled: el.dataset.enabled === "1" },
+      });
+      await refreshView();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (action === "delete-automation") {
+    try {
+      await api(`/api/automations/${el.dataset.id}`, { method: "DELETE" });
+      await refreshView();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  if (action === "reading-hours" && state.modal?.device?.id) {
+    state.readingHours = Number(el.dataset.hours) === 168 ? 168 : 24;
+    state.modal.readings = await api(`/api/devices/${state.modal.device.id}/readings?hours=${state.readingHours}`).catch(() => []);
+    renderModal();
+    return;
+  }
+  if (action === "enable-notifications") {
+    if (typeof Notification !== "undefined") {
+      try {
+        await Notification.requestPermission();
+        renderSettings();
+      } catch (_err) {}
+    }
+    return;
+  }
   if (action === "run-action") {
     const key = commandKey(el.dataset.id, el.dataset.command);
     if (state.pending.has(key)) return;
@@ -1817,6 +2098,37 @@ document.body.addEventListener("submit", async (event) => {
       const data = Object.fromEntries(new FormData(form).entries());
       await api("/api/schedules", { method: "POST", body: { scene_id: Number(data.scene_id), hhmm: data.hhmm, days: data.days } });
       toast("Horaire enregistré.");
+      await refreshView();
+      return;
+    }
+    if (kind === "automation") {
+      const data = Object.fromEntries(new FormData(form).entries());
+      let targetDeviceId = null;
+      let targetActionId = null;
+      if (data.target_action && String(data.target_action).includes(":")) {
+        const [dId, aId] = String(data.target_action).split(":");
+        targetDeviceId = Number(dId);
+        targetActionId = Number(aId);
+      }
+      await api("/api/automations", {
+        method: "POST",
+        body: {
+          name: data.name,
+          device_id: Number(data.device_id),
+          trigger_kind: data.trigger_kind,
+          threshold: data.threshold === "" ? null : Number(data.threshold),
+          start_hhmm: data.start_hhmm || "",
+          end_hhmm: data.end_hhmm || "",
+          cooldown_s: Number(data.cooldown_s || 300),
+          target_kind: data.target_kind,
+          scene_id: data.scene_id ? Number(data.scene_id) : null,
+          target_device_id: targetDeviceId,
+          target_action_id: targetActionId,
+          alert_message: data.alert_message || "",
+        },
+      });
+      toast("Automatisation enregistrée.");
+      await refreshView();
       return;
     }
     if (kind === "add-room" || kind === "rename-room") {
@@ -1851,6 +2163,17 @@ document.body.addEventListener("input", (event) => {
     }
   }
   if (event.target.id === "deep") state.scanDeep = event.target.checked;
+});
+
+document.body.addEventListener("change", (event) => {
+  if (event.target.id === "theme-select") {
+    const val = event.target.value;
+    try {
+      if (val === "light" || val === "dark") localStorage.setItem("color-scheme", val);
+      else localStorage.removeItem("color-scheme");
+    } catch (_err) {}
+    if (window.__applyColorScheme) window.__applyColorScheme(val === "system" ? null : val);
+  }
 });
 
 document.body.addEventListener("change", (event) => {
@@ -2194,6 +2517,33 @@ async function finishCommand(result) {
   return { ok: false, detail: "La maison ne répond pas. Allume l'ordinateur où le programme est ouvert." };
 }
 
+let eventStream = null;
+
+function connectEvents() {
+  if (!onHouseComputer() || typeof EventSource === "undefined" || eventStream) return;
+  try {
+    eventStream = new EventSource("/api/events");
+    eventStream.addEventListener("connected", () => {
+      state.liveStatus = "ok";
+      paintChrome();
+    });
+    eventStream.addEventListener("refresh", () => {
+      state.liveStatus = "ok";
+      poll();
+    });
+    eventStream.onerror = () => {
+      state.liveStatus = "offline";
+      paintChrome();
+    };
+  } catch (_err) {}
+}
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+
 async function boot() {
   try {
     if (onHouseComputer()) {
@@ -2223,6 +2573,7 @@ async function boot() {
     if (!polling) {
       polling = true;
       setInterval(poll, 4000);
+      connectEvents();
     }
   } catch (error) {
     if (error.status === 401) {
